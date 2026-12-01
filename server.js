@@ -13,21 +13,44 @@ app.use(express.json({ limit: '1mb' }));
 
 if (process.env.ALLOWED_ORIGIN) {
   app.use(cors({
-    origin: process.env.ALLOWED_ORIGIN.split(',').map(s => s.trim())
+    origin: process.env.ALLOWED_ORIGIN
+      .split(',')
+      .map(s => s.trim())
   }));
 }
 
 const PORT = process.env.PORT || 3000;
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 
 const actions = {
-  build_prompt: 'Create a high-quality, ready-to-use prompt from the user inputs. Preserve all requirements. Structure it with role, objective, context, workflow, constraints, output format, and uncertainty handling. Do not invent missing facts. If Prompt Adversary is enabled, include a separate adversarial review after the draft; do not silently rewrite user requirements.',
-  idea_lab: 'Act as an idea development partner. Clarify the problem, users, value proposition, assumptions, alternatives, and unknowns. Separate facts from hypotheses. If Prompt Adversary is enabled, actively challenge the idea and explain why each weakness matters.',
-  brutal_critic: 'Act as a rigorous, independent critic. Assume the submitted idea or prompt is flawed. Search for ambiguity, contradictions, infeasible requirements, missing constraints, hidden assumptions, failure modes, and hallucination risks. Be tough but fair; support each criticism and distinguish proven flaws from unknowns. Do not praise by default and do not invent evidence.',
-  idea_testing: 'Turn the idea into a practical validation plan. Identify riskiest assumptions, low-cost experiments, target participants, procedure, measurable success and failure criteria, time/cost considerations, and next decisions. Do not claim market validation without evidence. If Prompt Adversary is enabled, challenge the test design too.'
+  build_prompt: `Create a high-quality, ready-to-use prompt from the user inputs.
+Preserve all requirements. Structure it with role, objective, context,
+workflow, constraints, output format, and uncertainty handling.
+Do not invent missing facts. If Prompt Adversary is enabled,
+include a separate adversarial review after the draft.
+Do not silently rewrite user requirements.`,
+
+  idea_lab: `Act as an idea development partner.
+Clarify the problem, users, value proposition, assumptions, alternatives,
+and unknowns. Separate facts from hypotheses.
+If Prompt Adversary is enabled, actively challenge the idea
+and explain why each weakness matters.`,
+
+  brutal_critic: `Act as a rigorous, independent critic.
+Assume the submitted idea or prompt is flawed.
+Search for ambiguity, contradictions, infeasible requirements,
+missing constraints, hidden assumptions, failure modes, and hallucination risks.
+Be tough but fair; support each criticism and distinguish proven flaws
+from unknowns. Do not praise by default and do not invent evidence.`,
+
+  idea_testing: `Turn the idea into a practical validation plan.
+Identify riskiest assumptions, low-cost experiments, target participants,
+procedure, measurable success and failure criteria, time/cost considerations,
+and next decisions. Do not claim market validation without evidence.
+If Prompt Adversary is enabled, challenge the test design too.`
 };
 
-// Display the PromptForge interface
+// Show the PromptForge interface
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
@@ -42,13 +65,19 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Gemini AI endpoint
+// Gemini Interactions API
 app.post('/api/ai', async (req, res) => {
   try {
-    const { action, payload = {}, adversary = true } = req.body || {};
+    const {
+      action,
+      payload = {},
+      adversary = true
+    } = req.body || {};
 
     if (!actions[action]) {
-      return res.status(400).json({ error: 'Unsupported action.' });
+      return res.status(400).json({
+        error: 'Unsupported action.'
+      });
     }
 
     if (!process.env.GEMINI_API_KEY) {
@@ -58,49 +87,61 @@ app.post('/api/ai', async (req, res) => {
     }
 
     const system = `You are the reasoning engine for PromptForge AI.
+
 ${actions[action]}
 
-Adversary mode: ${
-      adversary
-        ? 'ON. Include an independent opposition section that actively searches for failure.'
-        : 'OFF. Do not add an adversarial review unless specifically requested.'
-    }
+Adversary mode:
+${
+  adversary
+    ? 'ON. Include an independent opposition section that actively searches for failure.'
+    : 'OFF. Do not add an adversarial review unless specifically requested.'
+}
 
 Be specific, structured, honest about uncertainty, and useful.
 Never claim to have performed external research or tests that you did not perform.`;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`;
-
-    const upstream = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: system }]
+    const upstream = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/interactions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': process.env.GEMINI_API_KEY
         },
-        contents: [{
-          role: 'user',
-          parts: [{ text: JSON.stringify(payload, null, 2) }]
-        }],
-        generationConfig: {
-          temperature: 0.6,
-          maxOutputTokens: 4096
-        }
-      })
-    });
+        body: JSON.stringify({
+          model: MODEL,
+          input: JSON.stringify(payload, null, 2),
+          system_instruction: system,
+          store: false,
+          generation_config: {
+            temperature: 0.6,
+            max_output_tokens: 4096
+          }
+        })
+      }
+    );
 
     const data = await upstream.json();
 
     if (!upstream.ok) {
-      const msg = data?.error?.message || `Gemini request failed (${upstream.status})`;
-      return res.status(502).json({ error: msg });
+      const msg = data?.error?.message
+        || `Gemini request failed (${upstream.status})`;
+
+      return res.status(502).json({
+        error: msg
+      });
     }
 
-    const output = (data.candidates || [])
-      .flatMap(c => c.content?.parts || [])
-      .map(p => p.text || '')
-      .join('\n')
-      .trim();
+    // Extract the generated answer from the Interactions response
+    const output = (
+      data.output_text
+      || (data.steps || [])
+        .filter(step => step.type === 'model_output')
+        .flatMap(step => step.content || [])
+        .filter(item => item.type === 'text')
+        .map(item => item.text || '')
+        .join('\n')
+    ).trim();
 
     if (!output) {
       return res.status(502).json({
@@ -108,9 +149,14 @@ Never claim to have performed external research or tests that you did not perfor
       });
     }
 
-    res.json({ output, model: MODEL });
+    res.json({
+      output,
+      model: MODEL
+    });
 
   } catch (err) {
+    console.error('PromptForge AI error:', err);
+
     res.status(500).json({
       error: 'Server error while contacting the AI model.'
     });
