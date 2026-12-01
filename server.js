@@ -13,14 +13,12 @@ app.use(express.json({ limit: '1mb' }));
 
 if (process.env.ALLOWED_ORIGIN) {
   app.use(cors({
-    origin: process.env.ALLOWED_ORIGIN
-      .split(',')
-      .map(s => s.trim())
+    origin: process.env.ALLOWED_ORIGIN.split(',').map(s => s.trim())
   }));
 }
 
 const PORT = process.env.PORT || 3000;
-const MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const actions = {
   build_prompt: `Create a high-quality, ready-to-use prompt from the user inputs.
@@ -50,7 +48,7 @@ and next decisions. Do not claim market validation without evidence.
 If Prompt Adversary is enabled, challenge the test design too.`
 };
 
-// Show the PromptForge interface
+// PromptForge UI
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
@@ -65,7 +63,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Gemini Interactions API
+// Gemini AI
 app.post('/api/ai', async (req, res) => {
   try {
     const {
@@ -132,7 +130,6 @@ Never claim to have performed external research or tests that you did not perfor
       });
     }
 
-    // Extract the generated answer from the Interactions response
     const output = (
       data.output_text
       || (data.steps || [])
